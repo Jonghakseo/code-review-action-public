@@ -1,0 +1,708 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:code-review-action:config",
+  "title": "code-review-action 설정",
+  "type": "object",
+  "properties": {
+    "version": {
+      "default": 1,
+      "description": "설정 형식 버전.",
+      "type": "number",
+      "const": 1
+    },
+    "gate": {
+      "description": "리뷰를 돌릴지 정하는 조건. 모델을 부르기 전에 코드가 판단한다.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "skipAuthors": {
+          "default": [
+            "dependabot[bot]",
+            "renovate[bot]"
+          ],
+          "description": "이 로그인이 작성한 PR 은 리뷰하지 않는다. `[bot]` 접미사와 대소문자는 무시하고 비교한다.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "skipLabels": {
+          "default": [
+            "skip-ai-review"
+          ],
+          "description": "이 라벨 중 하나라도 붙은 PR 은 리뷰하지 않는다.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "requireLabels": {
+          "default": [],
+          "description": "비어 있지 않으면, 이 라벨 중 하나가 붙은 PR 만 리뷰한다.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "useDefaultIgnores": {
+          "default": true,
+          "description": "잠금 파일, 빌드 산출물 같은 기본 무시 목록을 적용한다.",
+          "type": "boolean"
+        },
+        "ignorePaths": {
+          "default": [],
+          "description": "리뷰 대상에서 뺄 파일의 glob. 기본 무시 목록에 더해진다.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "maxChangedFiles": {
+          "default": 200,
+          "description": "리뷰 대상 파일이 이보다 많으면 리뷰하지 않는다.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxChangedLines": {
+          "default": 8000,
+          "description": "리뷰 대상 파일의 추가·삭제 줄 합이 이보다 많으면 리뷰하지 않는다.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "depth": {
+      "description": "작은 변경은 light 깊이로 돈다: 상시 리뷰어만 실행하고 오케스트레이터의 선별을 건너뛴다.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "lightMaxChangedLines": {
+          "default": 30,
+          "description": "추가·삭제 줄 합이 이 값 이하이고 파일 수 조건도 맞으면 light 로 돈다. 0이면 light 를 쓰지 않는다.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "lightMaxChangedFiles": {
+          "default": 3,
+          "description": "리뷰 대상 파일 수가 이 값 이하이고 줄 수 조건도 맞으면 light 로 돈다.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "backends": {
+      "default": {},
+      "description": "백엔드 프로필. 내장 프로필(`claude`, `codex`, `claude-api`, `codex-api`)에 더해지고, 같은 이름이면 대신한다.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40,
+        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "use": {
+            "type": "string",
+            "minLength": 1,
+            "description": "어댑터. 내장 어댑터 이름(`claude`, `codex`) 또는 설정 디렉터리 기준 모듈 경로(`./backends/my.mjs`)."
+          },
+          "auth": {
+            "default": "subscription",
+            "description": "내장 어댑터가 쓸 자격 증명. subscription = 구독 로그인, api-key = API 키. 사용자 정의 어댑터는 무시한다.",
+            "type": "string",
+            "enum": [
+              "subscription",
+              "api-key"
+            ]
+          },
+          "model": {
+            "default": null,
+            "description": "모델 이름. null 이면 런타임의 기본 모델을 쓴다.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effort": {
+            "default": null,
+            "description": "추론 강도. 값은 런타임이 정한다 (예: low, medium, high). null 이면 어댑터가 정한다: claude 는 high, codex 는 런타임 기본값.",
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "env": {
+            "default": [],
+            "description": "이 프로필의 에이전트 프로세스에 추가로 넘길 환경변수 이름. 사용자 정의 어댑터의 자격 증명에 쓴다.",
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z_][A-Z0-9_]*$"
+            }
+          },
+          "options": {
+            "default": {},
+            "description": "어댑터에 그대로 전달되는 옵션. 뜻은 어댑터가 정한다.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "use"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "chains": {
+      "default": {},
+      "description": "폴백 순서. 앞 프로필이 실패하면(한도 초과, 인증 실패, 오류) 다음 프로필로 넘어간다. 단계는 `프로필` 또는 `프로필/모델` 이다 (예: `claude/claude-opus-5-5` 는 프로필 `claude` 에서 모델만 바꾼다). `default` 가 없으면 내장 순서를 쓴다.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40,
+        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\\/\\S+)?$"
+        }
+      }
+    },
+    "agents": {
+      "default": {},
+      "description": "에이전트별 덮어쓰기. 키는 에이전트 이름.",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40,
+        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "description": "false 면 이 에이전트를 쓰지 않는다. 생략하면 정의 파일의 값.",
+            "type": "boolean"
+          },
+          "models": {
+            "description": "이 에이전트가 쓸 모델. 앞에서부터 시도한다. 첫째가 선호 모델이고 나머지가 폴백이다. 정의 파일의 `models` 와 `chain` 을 대신한다.",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\\/\\S+)?$"
+            }
+          },
+          "chain": {
+            "description": "이 에이전트가 쓸 체인 이름. 생략하면 정의 파일의 값.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+          },
+          "instructions": {
+            "description": "정의 파일의 지침 뒤에 덧붙일 지침. 프리셋을 그대로 쓰면서 이 저장소의 규칙을 더할 때 쓴다.",
+            "type": "string",
+            "minLength": 1
+          },
+          "activation": {
+            "description": "실행 조건. 정의 파일의 값을 통째로 바꾼다. 생략하면 정의 파일의 값.",
+            "type": "object",
+            "properties": {
+              "always": {
+                "default": false,
+                "description": "항상 실행한다.",
+                "type": "boolean"
+              },
+              "paths": {
+                "default": [],
+                "description": "리뷰 대상 파일 중 하나라도 이 glob 에 맞으면 실행한다.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "labels": {
+                "default": [],
+                "description": "PR 에 이 라벨 중 하나라도 있으면 실행한다.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "when": {
+                "default": "",
+                "description": "언제 이 리뷰어가 필요한지 한두 문장. 위 규칙에 걸리지 않았을 때 오케스트레이터가 이 글과 description 을 읽고 실행 여부를 정한다. 예: \"DB 스키마나 쿼리가 바뀔 때\". 비우면 오케스트레이터에 맡기지 않는다 (위 규칙으로만 실행한다).",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          "exec": {
+            "description": "명령 실행 정책. 생략하면 정의 파일의 값.",
+            "type": "string",
+            "enum": [
+              "none",
+              "sandboxed"
+            ]
+          },
+          "network": {
+            "description": "웹 검색·가져오기 허용 여부. 생략하면 정의 파일의 값.",
+            "type": "boolean"
+          },
+          "timeoutMinutes": {
+            "description": "한 번 실행의 제한 시간(분). 생략하면 정의 파일의 값.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "maxTurns": {
+            "description": "한 번 실행의 최대 턴 수. 생략하면 정의 파일의 값.",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "additionalProperties": false,
+        "description": "에이전트 정의 파일의 front matter 값을 덮어쓴다. 적은 항목만 바뀐다."
+      }
+    },
+    "limits": {
+      "description": "개수·시간·크기 상한. 코드가 집행한다.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "maxInlineComments": {
+          "default": 15,
+          "description": "리뷰 한 건에 다는 인라인·파일 코멘트 수의 상한. 넘친 지적은 요약에 목록으로 적는다.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxNit": {
+          "default": 2,
+          "description": "게시할 nit(하면 좋음) 지적 수의 상한.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "concurrency": {
+          "default": 4,
+          "description": "동시에 돌리는 에이전트 세션 수.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "agentTimeoutMinutes": {
+          "default": 10,
+          "description": "에이전트 한 번 실행의 제한 시간(분).",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "totalTimeoutMinutes": {
+          "default": 30,
+          "description": "리뷰 단계 전체의 제한 시간(분). 넘으면 남은 실행을 멈추고 그때까지의 결과로 마무리한다.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "maxTurns": {
+          "default": 60,
+          "description": "에이전트 한 번 실행의 최대 턴 수.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "promptDiffBytes": {
+          "default": 0,
+          "description": "프롬프트에 직접 넣을 diff 의 크기(바이트). 기본 0 이면 diff 를 프롬프트에 넣지 않는다: 에이전트는 변경 파일 목록과 파일마다의 diff 파일 경로를 받고, PR 을 체크아웃한 저장소에서 무엇을 읽을지 스스로 정한다. 0 보다 크면 그 크기까지는 프롬프트에 넣는다 (코드, 테스트, 문서·데이터 순으로, 같은 순위에서는 작은 파일부터. 통째로 지워진 파일은 맨 뒤). 어느 쪽이든 전체를 보는 리뷰어가 읽지 않은 파일은 보충 리뷰로 다시 맡기고, 그래도 리뷰하지 못한 파일은 리뷰 본문에 알린다 (통째로 지워진 파일은 세지 않는다).",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "additionalProperties": false
+    },
+    "verdict": {
+      "description": "판정을 GitHub 의 리뷰 상태로 게시할지. 판정은 오케스트레이터가 한다. 기본은 둘 다 꺼져 있어 항상 COMMENT 로 게시한다.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "approve": {
+          "default": false,
+          "description": "오케스트레이터가 승인으로 판정했을 때 APPROVE 로 게시한다. false 면 COMMENT 로 게시한다. 승인은 리뷰가 온전히 끝나지 않았거나 버그 지적이 남아 있으면 켜져 있어도 나가지 않는다.",
+          "type": "boolean"
+        },
+        "requestChanges": {
+          "default": false,
+          "description": "오케스트레이터가 수정 요청으로 판정했을 때 REQUEST_CHANGES 로 게시한다. false 면 COMMENT 로 게시한다.",
+          "type": "boolean"
+        },
+        "approveMaxRisk": {
+          "default": null,
+          "description": "승인을 이 위험도까지만 내보낸다. 오케스트레이터가 정한 위험도(low, medium, high, very_high)가 이보다 높으면 승인으로 판정해도 COMMENT 로 게시한다. 위험도를 정하지 못했을 때도 그렇다. null 이면 위험도로 막지 않는다. `approve` 가 켜져 있을 때만 뜻이 있다.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "very_high"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "rereview": {
+      "description": "재리뷰(이 봇의 이전 리뷰가 있는 PR) 동작.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "metaReviewRounds": {
+          "default": [
+            3,
+            5,
+            7
+          ],
+          "description": "이 회차의 재리뷰에는 메타 리뷰어를 함께 돌린다. 리뷰가 반복되는 원인을 설계 관점에서 본다.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 9007199254740991
+          }
+        },
+        "resolveThreads": {
+          "default": true,
+          "description": "해결됐다고 판정한 이전 지적의 스레드를 닫는다. 작성자가 이미 닫아 둔 must(버그) 스레드는 다시 열었다가 닫아, 닫은 계정을 이 봇으로 바꾼다. 끄면 끝난 지적도 작성자가 아닌 사람이 닫을 때까지 재리뷰마다 다시 판정한다.",
+          "type": "boolean"
+        },
+        "mustSettlement": {
+          "default": "auto",
+          "description": "must(버그) 지적을 무엇으로 끝낼지. agent = 재리뷰 에이전트의 판정으로 끝낸다. 해결됐다고 보거나 답글의 설명을 받아들이면 스레드를 닫는다. strict = 에이전트가 해결됐다고 판정하고 그 줄이 바뀌었을 때만 끝낸다. 설명만으로는 끝나지 않고, 작성자가 아닌 사람이 스레드를 닫아야 한다. auto = 판정이 머지를 막거나 여는 데 쓰이면(verdict.approve 나 verdict.requestChanges 가 켜져 있으면) strict, 아니면 agent.",
+          "type": "string",
+          "enum": [
+            "auto",
+            "agent",
+            "strict"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "knowledge": {
+      "description": "리뷰어에게 줄 사내 지식. files = 저장소 문서를 프롬프트에 넣는다, command = 명령의 출력을 프롬프트에 넣는다, mcp = 에이전트가 MCP 도구로 직접 찾아본다.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "sources": {
+          "default": [],
+          "description": "지식 소스 목록. 항목마다 `type` 으로 종류를 정한다.",
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "description": "소스 이름. 알림에 쓰이고, mcp 소스면 도구 이름의 일부가 된다. 다른 소스와 겹치면 안 된다."
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "files",
+                    "description": "소스 종류. 저장소 문서를 프롬프트에 넣는다."
+                  },
+                  "paths": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "저장소 루트 기준 glob. base ref 의 파일을 읽어 프롬프트에 넣는다."
+                  },
+                  "maxBytes": {
+                    "default": 60000,
+                    "description": "이 소스가 프롬프트에서 차지할 수 있는 최대 크기(바이트).",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "attachTo": {
+                    "default": "all",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "all"
+                      },
+                      {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                        }
+                      }
+                    ],
+                    "description": "이 소스를 받을 에이전트. `all` 또는 에이전트 이름 목록."
+                  }
+                },
+                "required": [
+                  "name",
+                  "type",
+                  "paths"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "description": "소스 이름. 알림에 쓰이고, mcp 소스면 도구 이름의 일부가 된다. 다른 소스와 겹치면 안 된다."
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "command",
+                    "description": "소스 종류. 명령의 출력을 프롬프트에 넣는다."
+                  },
+                  "run": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "실행할 명령과 인자. 작업 디렉터리는 base ref 에서 꺼낸 설정 디렉터리다 (PR 이 바꾼 파일이 아니다). 그래서 `./kb/search.sh` 같은 상대 경로는 설정 디렉터리 안의 파일을 가리킨다. PR 정보(저장소, 번호, 제목, 변경 파일 경로, 체크아웃 경로)가 JSON 으로 stdin 에 들어가고, stdout 이 프롬프트에 들어간다."
+                  },
+                  "env": {
+                    "default": [],
+                    "description": "명령에 넘길 환경변수 이름.",
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[A-Z_][A-Z0-9_]*$"
+                    }
+                  },
+                  "timeoutSeconds": {
+                    "default": 60,
+                    "description": "명령의 제한 시간(초). 넘으면 명령을 끝내고 실패로 본다.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 600
+                  },
+                  "maxBytes": {
+                    "default": 60000,
+                    "description": "stdout 에서 쓸 최대 크기(바이트).",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "required": {
+                    "default": false,
+                    "description": "true 면 명령이 실패할 때 리뷰를 실패시킨다. false 면 요약에 적고 계속한다.",
+                    "type": "boolean"
+                  },
+                  "attachTo": {
+                    "default": [
+                      "knowledge"
+                    ],
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "all"
+                      },
+                      {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                        }
+                      }
+                    ],
+                    "description": "이 소스를 받을 에이전트. `all` 또는 에이전트 이름 목록."
+                  }
+                },
+                "required": [
+                  "name",
+                  "type",
+                  "run"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40,
+                    "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+                    "description": "소스 이름. 알림에 쓰이고, mcp 소스면 도구 이름의 일부가 된다. 다른 소스와 겹치면 안 된다."
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "mcp",
+                    "description": "소스 종류. 에이전트가 MCP 도구로 직접 찾아본다."
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri",
+                    "description": "MCP 서버 주소 (Streamable HTTP). https 만 받는다."
+                  },
+                  "headers": {
+                    "default": {},
+                    "description": "요청 헤더. 값의 `${NAME}` 은 환경변수 값으로 바뀐다. 예: `Authorization: \"Bearer ${KB_TOKEN}\"`.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "tools": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "에이전트에게 허용할 도구 이름. 읽기 전용 도구만 적는다. 목록에 없는 도구는 쓸 수 없다."
+                  },
+                  "timeoutSeconds": {
+                    "default": 60,
+                    "description": "도구 호출 한 번의 제한 시간(초).",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 600
+                  },
+                  "required": {
+                    "default": false,
+                    "description": "true 면 헤더에 쓸 환경변수가 없을 때 리뷰를 실패시킨다. false 면 이 소스를 빼고 계속한다.",
+                    "type": "boolean"
+                  },
+                  "attachTo": {
+                    "default": [
+                      "knowledge"
+                    ],
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "const": "all"
+                      },
+                      {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 40,
+                          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                        }
+                      }
+                    ],
+                    "description": "이 소스를 받을 에이전트. `all` 또는 에이전트 이름 목록."
+                  }
+                },
+                "required": [
+                  "name",
+                  "type",
+                  "url",
+                  "tools"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "humanReview": {
+      "description": "사람 리뷰를 권하는 조건. must(버그) 지적이 있거나 리뷰어가 요청한 경우에도 권한다.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "paths": {
+          "default": [],
+          "description": "리뷰 대상 파일이 이 glob 에 맞으면 요약에 \"사람 리뷰 권장\"을 적는다.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "identity": {
+      "description": "이 봇의 계정. 이 계정이 남긴 리뷰와 스레드만 이 봇의 것으로 보고 재리뷰와 멱등 게시에 쓴다.",
+      "default": {},
+      "type": "object",
+      "properties": {
+        "botLogins": {
+          "default": [],
+          "description": "이 봇의 이전 리뷰로 볼 계정. 게시 잡이 prepare 와 다른 토큰(GitHub App, 머신 유저)을 쓸 때 그 계정을 적는다. prepare 토큰의 계정은 항상 포함된다.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "description": "code-review-action 설정."
+}

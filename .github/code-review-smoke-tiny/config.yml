@@ -1,0 +1,7 @@
+# 스모크 테스트 설정: 건너뜀 알림. 변경 파일이 둘 이상이면 "변경이 너무 크다"로 건너뛴다.
+# self-smoke.yml 을 config-dir 를 이 디렉터리로 바꿔 돌리면, 리뷰 대신 PR 에 건너뛰었다는 코멘트가 한 줄 달린다.
+# 같은 커밋에 한 번 더 돌려도 코멘트가 늘지 않아야 한다 (게시 출력 status 가 already_announced).
+version: 1
+
+gate:
+  maxChangedFiles: 1

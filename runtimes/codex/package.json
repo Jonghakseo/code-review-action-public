@@ -1,0 +1,9 @@
+{
+  "name": "@code-review-action/runtime-codex",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Codex 어댑터의 런타임. 자격 증명이 있을 때만 설치한다 (bootstrap.mjs).",
+  "dependencies": {
+    "@openai/codex-sdk": "0.174.0"
+  }
+}

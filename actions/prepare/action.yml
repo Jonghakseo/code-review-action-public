@@ -1,0 +1,46 @@
+name: 코드 리뷰 준비
+description: PR 을 리뷰할지 정하고, 리뷰에 필요한 입력을 작업 디렉터리의 context.json 에 모은다. 모델을 부르지 않는다. 읽기 토큰이면 된다.
+inputs:
+  github-token:
+    description: PR 과 이전 리뷰를 읽을 토큰. 읽기 권한이면 된다.
+    default: ${{ github.token }}
+  pr-number:
+    description: 리뷰할 PR 번호. 비우면 이벤트에서 얻는다.
+    default: ""
+  mode:
+    description: 리뷰 방식. auto (이전 리뷰가 있으면 rereview, 없으면 full), full, rereview 중 하나.
+    default: auto
+  config-dir:
+    description: 저장소 루트 기준 설정 디렉터리.
+    default: .github/code-review
+  config-ref:
+    description: 설정을 읽을 곳. base (PR 의 base 브랜치) 나 worktree (작업 트리). worktree 는 설정을 바꾸는 PR 을 시험할 때만 쓴다.
+    default: base
+  repo-path:
+    description: 저장소 체크아웃 경로. 비우면 GITHUB_WORKSPACE.
+    default: ""
+  work-dir:
+    description: 작업 디렉터리. 저장소 체크아웃 밖이어야 한다. 비우면 $RUNNER_TEMP/code-review.
+    default: ""
+outputs:
+  run:
+    description: 리뷰를 돌릴지 (true 나 false).
+  skip-reason:
+    description: 건너뛴 이유. 돌리면 빈 값.
+  announce-skip:
+    description: 건너뛰었다고 PR 에 알릴지 (true 나 false). 변경이 너무 크거나 `/review` 로 요청했는데 건너뛰면 true. 돌리면 false.
+  mode:
+    description: 정해진 리뷰 방식 (full 이나 rereview).
+  depth:
+    description: 정해진 리뷰 깊이 (light 나 standard).
+  pr-number:
+    description: 리뷰할 PR 번호.
+  head-sha:
+    description: 리뷰할 커밋.
+  work-dir:
+    description: 작업 디렉터리의 절대 경로. review 액션에 넘긴다.
+  result-dir:
+    description: review 가 결과를 쓸 디렉터리 (<work-dir>/result). 아티팩트로 올릴 경로다.
+runs:
+  using: node24
+  main: main.mjs

@@ -1,0 +1,39 @@
+# 이 저장소의 검사: 타입 검사, 린트, 테스트, 설정 스키마가 최신인지.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 검사
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      # 선택 의존성을 빼지 않는다 (--omit=optional 금지).
+      # 타입 검사기(typescript)와 린터(biome)의 플랫폼별 바이너리가 선택 의존성으로 들어온다.
+      # 빼면 tsc 가 "Unable to resolve @typescript/typescript-linux-x64" 로 실패한다.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - run: npm run check
+
+      - run: node scripts/generate-config-schema.ts --check

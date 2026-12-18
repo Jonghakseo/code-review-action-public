@@ -1,0 +1,134 @@
+# 모델 없이 리뷰 전체(prepare → review → publish)를 실제 PR 에 돌려 보는 스모크 테스트. 손으로 실행한다.
+#
+# 리뷰어, 오케스트레이터(선별, 마무리), 재리뷰 에이전트의 답을 정해진 어댑터(.github/code-review-smoke/backends/scripted.mjs)가 낸다.
+# 그래서 모델 자격 증명이 필요 없고 결과가 실행마다 같다. 액션을 고친 뒤 GitHub 쓰기 경로
+# (보류 리뷰, 줄 코멘트, 답글, 스레드 닫기, 판정 철회, 건너뜀 알림)를 구독 한도를 쓰지 않고 확인한다.
+#
+# 대상은 canary/ 아래에 시험용 코드를 담은 이 저장소의 PR 이다. 그 PR 에 실제로 리뷰가 달린다.
+#   gh workflow run self-smoke.yml -f pr-number=<번호>                  # 처음이면 전체 리뷰, 이전 리뷰가 있으면 재리뷰
+#   gh workflow run self-smoke.yml -f pr-number=<번호> -f dry-run=true  # 게시하지 않고 게시할 내용만 로그로
+#   gh workflow run self-smoke.yml -f pr-number=<번호> -f config-dir=.github/code-review-smoke-tiny  # 건너뜀 알림
+#
+# 구조는 self-review.yml 과 같다. 다른 점:
+# - 액션 코드는 이 워크플로를 실행한 ref 의 것이다 (PR 의 것이 아니다).
+# - 설정 디렉터리가 다르다. 설정과 어댑터는 다른 리뷰와 같이 PR 의 base 브랜치에서 읽는다.
+# - 모델 자격 증명을 주지 않는다.
+
+name: 셀프 스모크
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: 대상 PR 번호 (canary/ 파일을 담은 시험용 PR)
+        type: string
+        required: true
+      mode:
+        description: auto 는 이전 리뷰가 있으면 재리뷰, full 은 처음부터 전체
+        type: choice
+        options: [auto, full]
+        default: auto
+      dry-run:
+        description: 게시하지 않고 게시할 내용을 로그로만 남긴다
+        type: boolean
+        default: false
+      config-dir:
+        description: 설정 디렉터리. -tiny 는 건너뜀 알림을 본다
+        type: choice
+        options: [.github/code-review-smoke, .github/code-review-smoke-tiny]
+        default: .github/code-review-smoke
+
+permissions: {}
+
+jobs:
+  review:
+    name: 리뷰
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: self-smoke-${{ inputs.pr-number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      publish: ${{ steps.review.outputs.publish }}
+      result-data: ${{ steps.review.outputs.result-data }}
+      skip-reason: ${{ steps.prepare.outputs.skip-reason }}
+      announce-skip: ${{ steps.prepare.outputs.announce-skip }}
+      action-commit: ${{ steps.action-code.outputs.commit }}
+    steps:
+      # 실행할 액션 코드 (이 워크플로를 실행한 ref).
+      - id: action-code
+        uses: actions/checkout@v7
+        with:
+          path: action
+          persist-credentials: false
+
+      # 리뷰 대상 (PR 의 head).
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/pull/${{ inputs.pr-number }}/head
+          path: target
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - id: prepare
+        uses: ./action/actions/prepare
+        with:
+          repo-path: target
+          pr-number: ${{ inputs.pr-number }}
+          mode: ${{ inputs.mode }}
+          config-dir: ${{ inputs.config-dir }}
+
+      # 모델 자격 증명을 주지 않는다. 스모크 어댑터는 모델을 부르지 않는다.
+      - id: review
+        if: steps.prepare.outputs.run == 'true'
+        uses: ./action/actions/review
+
+      # 보고서와 실행 기록용이다. 저장 한도가 차서 올리지 못해도 게시는 result-data 로 된다.
+      - if: always() && steps.prepare.outputs.run == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-result
+          path: ${{ steps.prepare.outputs.result-dir }}
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    name: 게시
+    needs: review
+    if: needs.review.outputs.publish == 'true' || needs.review.outputs.announce-skip == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: self-smoke-publish-${{ inputs.pr-number }}
+      cancel-in-progress: false
+    permissions:
+      pull-requests: write
+      # 해결된 스레드를 닫는 데 필요하다.
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.review.outputs.action-commit }}
+          path: action
+          persist-credentials: false
+
+      - if: needs.review.outputs.publish == 'true' && needs.review.outputs.result-data == ''
+        uses: actions/download-artifact@v8
+        with:
+          name: smoke-result
+          path: ${{ runner.temp }}/smoke-result
+
+      - uses: ./action/actions/publish
+        with:
+          pr-number: ${{ inputs.pr-number }}
+          skip-reason: ${{ needs.review.outputs.announce-skip == 'true' && needs.review.outputs.skip-reason || '' }}
+          result-data: ${{ needs.review.outputs.result-data }}
+          result-dir: ${{ runner.temp }}/smoke-result
+          config-dir: ${{ inputs.config-dir }}
+          dry-run: ${{ inputs.dry-run }}

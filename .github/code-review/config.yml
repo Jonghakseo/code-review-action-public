@@ -1,0 +1,7 @@
+# 이 저장소의 셀프 리뷰(.github/workflows/self-review.yml) 설정. 적지 않은 값은 기본값이다.
+version: 1
+
+# 리뷰를 게시하는 GitHub App 의 계정. prepare 는 읽기 토큰(github-actions)으로 돌기 때문에,
+# 여기 적어야 App 이 단 이전 리뷰를 이 봇의 것으로 알아보고 재리뷰한다.
+identity:
+  botLogins: [jonghakseo-code-review]

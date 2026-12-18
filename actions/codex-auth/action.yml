@@ -1,0 +1,26 @@
+name: Codex 인증 갱신
+description: >-
+  Codex(ChatGPT 로그인) 인증 파일을 점검하고 필요하면 토큰을 갱신해 output-dir 에 쓴다.
+  인증 파일은 환경변수 CODEX_AUTH_JSON_FULL 로 받는다.
+inputs:
+  output-dir:
+    description: 갱신한 인증 파일을 쓸 디렉터리.
+    required: true
+  refresh:
+    description: auto (남은 시간이 모자라거나 마지막 갱신이 7일을 넘었으면 갱신) 나 never (점검만 한다).
+    default: auto
+  min-valid-hours:
+    description: 토큰이 적어도 이만큼 유효해야 한다. 모자라면 갱신한다.
+    default: "48"
+outputs:
+  changed:
+    description: 인증 파일이 바뀌었는지 (true 나 false).
+  expires-at:
+    description: 토큰 만료 시각.
+  last-refresh:
+    description: 마지막 갱신 시각.
+  valid-hours:
+    description: 토큰이 앞으로 유효한 시간.
+runs:
+  using: node24
+  main: main.mjs

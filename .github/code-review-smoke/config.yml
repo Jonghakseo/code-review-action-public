@@ -1,0 +1,23 @@
+# 스모크 테스트 설정. 모델을 부르지 않고, 정해진 답을 내는 어댑터(backends/scripted.mjs)로 리뷰 전체를 돌린다.
+# .github/workflows/self-smoke.yml 이 config-dir 로 이 디렉터리를 가리킨다. 일반 리뷰는 이 설정을 쓰지 않는다.
+# 무엇을 확인하는지는 backends/scripted.mjs 의 머리말에 있다.
+version: 1
+
+backends:
+  scripted:
+    use: ./backends/scripted.mjs
+
+chains:
+  default: [scripted]
+
+# 판정은 오케스트레이터(스크립트)가 하고, 승인과 수정 요청까지 게시해 본다.
+# 버그(must)가 남아 있으면 수정 요청, 모두 끝나면 승인이다.
+# 위험도가 high 를 넘으면 승인을 내보내지 않는다 (canary/smoke-control.json 의 `risk` 로 시험한다).
+verdict:
+  approve: true
+  requestChanges: true
+  approveMaxRisk: high
+
+# 2회차 재리뷰에 메타 리뷰어도 함께 돌려 본다.
+rereview:
+  metaReviewRounds: [2]

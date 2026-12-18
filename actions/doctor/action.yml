@@ -1,0 +1,28 @@
+name: 코드 리뷰 환경 점검
+description: 설정, 에이전트 정의, 백엔드 자격 증명, 토큰 권한, 게시 경로(pr-number 를 줄 때)를 점검한다. 새 저장소에 붙일 때 먼저 돌린다.
+inputs:
+  github-token:
+    description: 권한을 점검할 토큰.
+    default: ${{ github.token }}
+  config-dir:
+    description: 저장소 루트 기준 설정 디렉터리.
+    default: .github/code-review
+  repo-path:
+    description: 저장소 체크아웃 경로. 비우면 GITHUB_WORKSPACE.
+    default: ""
+  live:
+    description: >-
+      true 면 프로필마다 짧은 구조화 출력 요청을 실제로 보낸다.
+      계열(claude, codex 등)마다 샌드박스 안에서 명령을 실행하는 요청도 보낸다.
+    default: "false"
+  pr-number:
+    description: >-
+      주면 게시 경로를 점검한다. 그 PR 에 보류 리뷰를 만들고, 변경 파일 하나에 파일 단위 스레드를 붙이고, 보류 리뷰를 지운다.
+      보류 리뷰는 다른 사람에게 보이지 않고 알림도 가지 않는다. github-token 에 pull-requests 쓰기 권한이 필요하다.
+    default: ""
+outputs:
+  ok:
+    description: 점검을 모두 통과했는지 (true 나 false).
+runs:
+  using: node24
+  main: main.mjs

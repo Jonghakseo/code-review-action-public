@@ -1,0 +1,65 @@
+# AI 코드 리뷰 환경 점검.
+#
+# 손으로 돌린다 (Actions 탭에서 이 워크플로를 골라 Run workflow, 또는 `gh workflow run code-review-doctor.yml`).
+# 설치, 체크아웃, 설정, 에이전트 정의, 백엔드 자격 증명, 토큰을 점검하고 결과 표를 잡 요약에 붙인다.
+# 하나라도 실패하면 잡이 실패한다. 새 저장소에 붙였을 때와 액션 버전을 올릴 때 먼저 돌린다.
+# 입력을 바꿔 가며 돌리는 순서는 code-review-action 저장소의 docs/guide/first-run.md 에 있다.
+#
+# 이 파일을 .github/workflows/ 에 복사한 뒤 바꿀 곳:
+# - `YOUR-ORG` : code-review-action 저장소의 owner.
+# - 시크릿  : 리뷰 워크플로(code-review.yml)의 review 스텝과 같은 것을 준다. 쓰지 않는 백엔드의 줄은 지워도 된다.
+#
+# 이 워크플로는 기본 브랜치에 있어야 실행할 수 있다 (workflow_dispatch).
+# 점검하는 것은 체크아웃한 작업 트리의 설정이다. 리뷰와 달리 base 브랜치의 설정이 아니다.
+
+name: AI 코드 리뷰 점검
+
+on:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: 프로필마다 짧은 요청과 명령 실행 요청을 실제로 보낸다 (구독 한도를 조금 쓴다)
+        type: boolean
+        default: false
+      pr-number:
+        description: 게시 경로를 점검할 PR 번호. 보류 리뷰를 만들었다가 지운다 (비우면 건너뛴다)
+        type: string
+        default: ""
+
+# 워크플로 수준 권한은 비운다. 잡에 필요한 것만 준다.
+permissions: {}
+
+jobs:
+  doctor:
+    name: 점검
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # 저장소 체크아웃
+      # pr-number 를 줄 때 그 PR 에 보류 리뷰를 만들었다가 지우는 데 쓴다. 게시 경로를 점검하지 않는다면 read 로 낮춘다.
+      # 이 잡은 모델도 부르지만(live), 보내는 것은 정해진 짧은 요청이고 PR 의 내용을 넣지 않는다.
+      # 에이전트 프로세스에는 GitHub 토큰을 넘기지 않는다.
+      pull-requests: write
+    steps:
+      # 리뷰 잡과 같은 옵션으로 체크아웃한다. 이력이 얕거나 자격 증명이 남아 있으면 점검이 실패한다.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      # 리뷰 워크플로와 같은 스텝이다. Codex 를 쓰지 않고 `exec: sandboxed` 리뷰어도 없으면 지워도 된다.
+      - name: 샌드박스 준비
+        run: |
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - uses: YOUR-ORG/code-review-action/actions/doctor@v1
+        with:
+          live: ${{ inputs.live }}
+          pr-number: ${{ inputs.pr-number }}
+          # 게시에 별도 토큰(머신 유저, GitHub App)을 쓴다면 그 토큰으로 점검한다:
+          #   github-token: ${{ secrets.CODE_REVIEW_BOT_TOKEN }}
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}

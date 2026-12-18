@@ -1,0 +1,206 @@
+# 이 저장소의 PR 을 이 저장소의 액션으로 리뷰한다. 고친 액션을 바로 시험하는 용도다.
+#
+# PR 의 액션 코드로 그 PR 을 리뷰한다. 게시 잡도 PR 의 액션 코드를 쓰기 토큰으로 실행한다.
+# 그래서 이 저장소에 쓰기 권한이 있는 사람의 PR 에만 의미가 있다 (그 사람은 어차피 워크플로를 바꿀 수 있다).
+# 포크 PR 은 다루지 않는다. `/review` 코멘트와 손으로 실행한 리뷰는 시크릿을 받는다. 포크 PR 의 코드가
+# 여기서 돌면 시크릿이 그 코드에 넘어간다. 그래서 첫 잡(포크 확인)이 PR 의 head 가 이 저장소인지 보고, 아니면 멈춘다.
+#
+# 구조는 templates/workflows/code-review-app.yml 과 같다 (GitHub App 으로 게시). 다른 점:
+# - 첫 잡(포크 확인)이 포크 PR 을 걸러 낸다. 템플릿은 PR 의 코드를 실행하지 않고, prepare 의 게이트가 포크 PR 을 건너뛴다.
+# - 액션 코드를 action/ 에, 리뷰 대상을 target/ 에 따로 체크아웃한다.
+#   액션이 설치하는 node_modules 가 리뷰 대상 디렉터리에 섞이지 않게 하기 위해서다.
+# - 액션을 `uses: ./action/actions/<이름>` 으로 부른다.
+# - 손으로 실행할 수도 있다 (workflow_dispatch, pr-number 와 mode).
+#
+# 다시 리뷰하려면 PR 에 `/review` 코멘트를 단다. GitHub App 의 계정은 리뷰어로 요청할 수 없어
+# "Re-request review" 는 쓰지 못한다.
+
+name: 셀프 리뷰
+
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr-number:
+        description: 리뷰할 PR 번호
+        type: string
+        required: true
+      mode:
+        description: auto 는 이전 리뷰가 있으면 재리뷰, full 은 처음부터 전체
+        type: choice
+        options: [auto, full]
+        default: auto
+
+permissions: {}
+
+jobs:
+  # review 잡은 PR 의 액션 코드를 시크릿과 함께 실행한다. 포크 PR 이면 그 전에 멈춘다.
+  # `/review` 코멘트의 조건은 코멘트를 단 사람만 보고 PR 을 연 사람은 보지 않는다.
+  # 코멘트 이벤트와 손 실행에는 PR 의 head 저장소가 실려 오지 않으므로 API 로 읽는다.
+  same-repo:
+    name: 포크 확인
+    # 도는 경우:
+    # - 손으로 실행했다.
+    # - 저장소 소유자, 조직 구성원, 협력자가 이 저장소의 브랜치에서 연 PR 이 열렸거나 초안에서 벗어났다
+    #   (초안 PR 과 포크 PR 은 리뷰하지 않는다). 공개 저장소에서는 누구나 이 저장소의 두 브랜치 사이에 PR 을
+    #   열 수 있고, 그런 PR 은 포크가 아니라서 시크릿을 받는다. 그래서 PR 을 연 사람도 확인한다.
+    # - 저장소 소유자, 조직 구성원, 협력자가 PR 에 `/review` 코멘트를 달았다.
+    #   "OWNER", "MEMBER", "COLLABORATOR" 는 GitHub 가 정한 author_association 값이다. 바꾸지 않는다.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+       startsWith(github.event.comment.body, '/review') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    steps:
+      # head 저장소가 이 저장소가 아니면(포크, 지워진 포크) 실패한다. 그러면 review 와 publish 는 돌지 않는다.
+      # API 를 읽지 못해도 실패한다 (확인하지 못한 PR 은 돌리지 않는다).
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr-number }}
+        run: |
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::PR 번호는 숫자여야 한다."
+            exit 1
+          fi
+          head_repo=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.repo.full_name // ""')
+          if [ "$head_repo" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::포크에서 온 PR 은 셀프 리뷰하지 않는다 (head 저장소: ${head_repo:-없음})."
+            exit 1
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+  review:
+    name: 리뷰
+    needs: same-repo
+    if: needs.same-repo.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # 잡 수준에 둔다. 워크플로 수준이면 PR 의 아무 코멘트가 진행 중인 리뷰를 취소한다.
+    concurrency:
+      group: self-review-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr-number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      publish: ${{ steps.review.outputs.publish }}
+      # 리뷰 결과 (result.json 을 압축한 글). 게시 잡은 이것으로 게시한다.
+      result-data: ${{ steps.review.outputs.result-data }}
+      skip-reason: ${{ steps.prepare.outputs.skip-reason }}
+      announce-skip: ${{ steps.prepare.outputs.announce-skip }}
+      action-commit: ${{ steps.action-code.outputs.commit }}
+    steps:
+      # 실행할 액션 코드 (PR 의 것).
+      - id: action-code
+        uses: actions/checkout@v7
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number || github.event.issue.number || inputs.pr-number }}/head
+          path: action
+          persist-credentials: false
+
+      # 리뷰 대상. 액션 코드와 같은 커밋을 따로 둔다 (그사이 push 가 있어도 같은 커밋이다).
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.action-code.outputs.commit }}
+          path: target
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      # 경고: 이 잡에 리뷰 대상의 코드를 실행하는 스텝(npm ci 등)을 넣지 않는다.
+
+      # 에이전트의 샌드박스가 쓰는 user namespace 를 연다 (GitHub 호스티드 Ubuntu 24.04 는 AppArmor 가 막아 둔다).
+      # Codex 는 읽기 전용 샌드박스 안에서만 돈다. 이 스텝이 없으면 codex 프로필은 "쓸 수 없음"으로 건너뛴다.
+      # Claude 만 쓰고 `exec: sandboxed` 리뷰어가 없으면 지워도 된다. 러너는 잡이 끝나면 버려지므로 설정이 남지 않는다.
+      - name: 샌드박스 준비
+        run: |
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - id: prepare
+        uses: ./action/actions/prepare
+        with:
+          repo-path: target
+          # PR 이벤트와 코멘트 이벤트에서는 비어 있다. 그때는 이벤트의 PR 을 쓴다.
+          pr-number: ${{ inputs.pr-number }}
+          mode: ${{ inputs.mode || (startsWith(github.event.comment.body, '/review full') && 'full' || 'auto') }}
+
+      - id: review
+        if: steps.prepare.outputs.run == 'true'
+        uses: ./action/actions/review
+        # Codex(ChatGPT 로그인) 인증 파일은 넘기지 않는다. OpenAI 는 이 인증 방식을 공개 저장소에 쓰지 말라고 한다.
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+      # 보고서와 실행 기록용이다. 저장 한도가 차서 올리지 못해도 게시는 result-data 로 된다.
+      - if: always() && steps.prepare.outputs.run == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: code-review-result
+          path: ${{ steps.prepare.outputs.result-dir }}
+          if-no-files-found: ignore
+          retention-days: 14
+          overwrite: true
+
+  publish:
+    name: 게시
+    needs: review
+    # 게시할 결과가 있거나, 건너뛰었다고 알려야 할 때(변경이 너무 크거나 `/review` 로 요청했는데 건너뛴 경우) 돈다.
+    if: needs.review.outputs.publish == 'true' || needs.review.outputs.announce-skip == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 두 실행의 게시가 겹치면 서로의 보류 리뷰를 지운다. 진행 중인 게시는 취소하지 않는다.
+    concurrency:
+      group: self-review-publish-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr-number }}
+      cancel-in-progress: false
+    # 게시는 App 의 토큰으로 한다. 이 잡의 GITHUB_TOKEN 은 액션 코드를 체크아웃하는 데만 쓴다.
+    permissions:
+      contents: read
+    steps:
+      # 리뷰 잡이 쓴 커밋의 액션 코드만 체크아웃한다. 리뷰 대상은 체크아웃하지 않는다.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.review.outputs.action-commit }}
+          path: action
+          persist-credentials: false
+
+      # 결과가 커서 잡 출력에 싣지 못했을 때만 아티팩트에서 읽는다.
+      - if: needs.review.outputs.publish == 'true' && needs.review.outputs.result-data == ''
+        uses: actions/download-artifact@v8
+        with:
+          name: code-review-result
+          path: ${{ runner.temp }}/code-review-result
+
+      # App 의 설치 토큰. 이 저장소에만 통하고, 리뷰 게시에 필요한 권한만 갖는다. 잡이 끝나면 폐기된다.
+      - id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CODE_REVIEW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CODE_REVIEW_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+          # 해결된 스레드를 닫는 데 필요하다.
+          permission-contents: write
+
+      - uses: ./action/actions/publish
+        with:
+          github-token: ${{ steps.app-token.outputs.token }}
+          # PR 이벤트와 코멘트 이벤트에서는 비어 있다. 그때는 이벤트의 PR 을 쓴다.
+          pr-number: ${{ inputs.pr-number }}
+          # 비어 있지 않으면 리뷰 대신 건너뛰었다고 PR 에 한 줄 코멘트를 남긴다.
+          skip-reason: ${{ needs.review.outputs.announce-skip == 'true' && needs.review.outputs.skip-reason || '' }}
+          result-data: ${{ needs.review.outputs.result-data }}
+          result-dir: ${{ runner.temp }}/code-review-result

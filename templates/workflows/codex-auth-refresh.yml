@@ -1,0 +1,135 @@
+# Codex(ChatGPT 로그인) 인증 갱신.
+#
+# Codex 의 refresh 토큰은 1회용이다. 갱신하면 새 값으로 바뀌고 옛 값은 죽는다.
+# 그래서 refresh 토큰을 쥔 곳을 이 워크플로 하나로 한다.
+# - 이 워크플로만 완전한 인증 파일(CODEX_AUTH_JSON_FULL)을 갖는다. Environment `codex-auth` 의 시크릿이다.
+# - 리뷰 잡은 refresh 토큰을 비운 파일(CODEX_AUTH_JSON)만 받는다. 리뷰 잡은 갱신하지 못한다.
+#
+# 중요: 이 워크플로는 Codex 세션 하나당 저장소 한 곳에만 둔다.
+# 두 곳에서 돌리면 한쪽의 갱신이 다른 쪽의 refresh 토큰을 죽이고(`refresh_token_reused`) 세션이 멈춘다.
+# 여러 저장소가 같은 세션을 쓰면, 이 한 곳이 조직 시크릿이나 각 저장소의 시크릿을 갱신한다.
+#
+# 처음 설정:
+# 1. 저장소 Settings → Environments 에 `codex-auth` 를 만든다. 배포 브랜치를 기본 브랜치로 제한한다.
+# 2. CI 전용 세션을 만든다. 사람이 쓰는 ~/.codex/auth.json 을 그대로 쓰지 않는다 (같은 refresh 토큰을 둘이 쓰게 된다).
+#    별도 CODEX_HOME 에서 `codex login` 을 하고, 그 디렉터리의 auth.json 내용 전체를 Environment 의 시크릿
+#    CODEX_AUTH_JSON_FULL 로 넣은 뒤 그 디렉터리를 지운다. 절차는 docs/guide/authentication.md 의 "CI 전용 세션 만들기".
+# 3. 시크릿을 쓸 수 있는 GitHub App 을 만들어 이 저장소에 설치한다.
+#    권한: Secrets(write), Environments(write). 조직 시크릿을 쓴다면 Organization secrets(write).
+#    변수 CODE_REVIEW_APP_CLIENT_ID 에 App 의 Client ID, 시크릿 CODE_REVIEW_APP_PRIVATE_KEY 에 개인 키를 넣는다.
+#    기본 GITHUB_TOKEN 으로는 시크릿을 쓸 수 없다.
+# 4. workflow_dispatch 로 한 번 돌려 CODEX_AUTH_JSON 이 만들어지는지 확인한다.
+#
+# 바꿀 곳: `YOUR-ORG` (code-review-action 저장소의 owner), 리뷰용 시크릿을 쓸 대상 (아래 "리뷰용 시크릿 쓰기").
+
+name: Codex 인증 갱신
+
+on:
+  schedule:
+    # 6시간마다. 정각은 스케줄이 몰려 늦어지므로 피한다.
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# 같은 저장소 안에서 두 갱신이 겹치지 않게 한다. 진행 중인 갱신은 취소하지 않는다
+# (갱신 뒤 시크릿을 쓰기 전에 취소되면 새 refresh 토큰을 잃는다).
+concurrency:
+  group: codex-auth-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: 갱신
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # 완전한 인증 파일은 이 Environment 의 시크릿이다. 이 워크플로만 읽게 한다.
+    environment: codex-auth
+    # 이 잡은 저장소를 체크아웃하지 않는다. 시크릿 쓰기는 아래 App 토큰으로 한다.
+    permissions: {}
+    steps:
+      # 시크릿을 쓸 수 있는 토큰. fine-grained PAT 를 쓴다면 이 스텝을 지우고
+      # 아래 GH_TOKEN 에 ${{ secrets.CODE_REVIEW_SECRETS_PAT }} 를 준다
+      # (권한: 이 저장소의 Secrets, Environments 쓰기. 조직 시크릿이면 조직의 Secrets 쓰기).
+      - id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.CODE_REVIEW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CODE_REVIEW_APP_PRIVATE_KEY }}
+          permission-secrets: write
+          permission-environments: write
+          # 조직 시크릿을 쓴다면:
+          # owner: ${{ github.repository_owner }}
+          # permission-organization-secrets: write
+      # 갱신이 필요할 때만 갱신한다: access 토큰의 남은 시간이 min-valid-hours 보다 짧거나,
+      # 마지막 갱신이 7일을 넘었거나, 만료 시각을 읽을 수 없을 때.
+      # 결과: <output-dir>/auth.full.json (갱신 잡용), <output-dir>/auth.review.json (리뷰 잡용, refresh 토큰 없음)
+      - id: auth
+        uses: YOUR-ORG/code-review-action/actions/codex-auth@v1
+        with:
+          output-dir: ${{ runner.temp }}/codex-auth
+        env:
+          CODEX_AUTH_JSON_FULL: ${{ secrets.CODEX_AUTH_JSON_FULL }}
+
+      # 완전한 파일을 먼저 쓴다. 갱신에 성공하고 이 쓰기에 실패하면 새 refresh 토큰을 잃는다.
+      # always(): 갱신은 했는데 그 뒤에 codex-auth 스텝이 실패한 경우에도 쓴다.
+      # changed 는 auth.full.json 을 쓴 뒤에만 true 가 된다. 이때 옛 refresh 토큰은 이미 죽었다.
+      - name: 완전한 인증 파일 쓰기
+        if: always() && steps.auth.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          AUTH_DIR: ${{ runner.temp }}/codex-auth
+        run: |
+          delay=5
+          for attempt in 1 2 3 4 5; do
+            if gh secret set CODEX_AUTH_JSON_FULL --env codex-auth --repo "$GITHUB_REPOSITORY" < "$AUTH_DIR/auth.full.json"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              echo "::warning::CODEX_AUTH_JSON_FULL 쓰기 실패 (${attempt}/5). ${delay}초 뒤 다시 시도한다."
+              sleep "$delay"
+              delay=$((delay * 2))
+            fi
+          done
+          echo "::error::새 refresh 토큰을 잃었다. \`codex login\` 을 다시 하고 시크릿 CODEX_AUTH_JSON_FULL 을 새로 넣어야 한다."
+          exit 1
+
+      # 리뷰용 파일. 갱신하지 않았어도 매 실행 쓴다 (같은 값을 다시 써도 결과가 같다).
+      # 바뀔 때만 쓰면, 한 번 실패한 뒤로는 changed 가 false 라 다시 쓰지 않고 리뷰용 시크릿에 곧 만료될 옛 토큰이 남는다.
+      # codex-auth 스텝이 auth.review.json 을 만들지 못했으면 건너뛴다.
+      - name: 리뷰용 시크릿 쓰기
+        if: always()
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          AUTH_DIR: ${{ runner.temp }}/codex-auth
+        run: |
+          if [ ! -f "$AUTH_DIR/auth.review.json" ]; then
+            echo "::warning::auth.review.json 이 없어 리뷰용 시크릿 CODEX_AUTH_JSON 을 쓰지 않았다. codex-auth 스텝의 로그를 본다."
+            exit 0
+          fi
+          # 대상을 고른다. 기본은 이 저장소의 시크릿이다.
+          # - 조직 시크릿 (비공개 저장소 전부):  set_review --org ORG --visibility private
+          # - 조직 시크릿 (고른 저장소만):        set_review --org ORG --repos repo1,repo2
+          # - 저장소 시크릿 여러 개:              set_review --repo ORG/repo1 && set_review --repo ORG/repo2
+          set_review() {
+            delay=5
+            for attempt in 1 2 3 4 5; do
+              if gh secret set CODEX_AUTH_JSON "$@" < "$AUTH_DIR/auth.review.json"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 5 ]; then
+                echo "::warning::CODEX_AUTH_JSON 쓰기 실패 (${attempt}/5). ${delay}초 뒤 다시 시도한다."
+                sleep "$delay"
+                delay=$((delay * 2))
+              fi
+            done
+            echo "::error::리뷰용 시크릿 CODEX_AUTH_JSON 을 쓰지 못했다 ($*). 다음 실행이 다시 쓴다. 급하면 이 워크플로를 workflow_dispatch 로 돌린다."
+            return 1
+          }
+          set_review --repo "$GITHUB_REPOSITORY"
+
+      - name: 인증 파일 지우기
+        if: always()
+        env:
+          AUTH_DIR: ${{ runner.temp }}/codex-auth
+        run: rm -rf "$AUTH_DIR"

@@ -1,0 +1,67 @@
+# 이 저장소의 액션으로 환경 점검(doctor)을 돌린다. 손으로 실행한다.
+#
+# 러너에서 설치, Node, 샌드박스, 백엔드 자격 증명이 실제로 되는지 본다.
+# 구조는 templates/workflows/code-review-doctor.yml 과 같다. 다른 점:
+# - 액션 코드를 action/ 에, 점검 대상을 target/ 에 따로 체크아웃한다 (셀프 리뷰와 같은 이유다).
+# - 액션을 `uses: ./action/actions/doctor` 로 부른다. 실행한 ref 의 코드가 그대로 돈다.
+
+name: 셀프 점검
+
+on:
+  workflow_dispatch:
+    inputs:
+      live:
+        description: 프로필마다 짧은 요청과 명령 실행 요청을 실제로 보낸다 (구독 한도를 조금 쓴다)
+        type: boolean
+        default: false
+      pr-number:
+        description: 게시 경로를 점검할 PR 번호. 보류 리뷰를 만들었다가 지운다 (비우면 건너뛴다)
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  doctor:
+    name: 점검
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # pr-number 를 줄 때 그 PR 에 보류 리뷰를 만들었다가 지우는 데 쓴다.
+      # 이 잡은 모델도 부르지만(live), 보내는 것은 정해진 짧은 요청이고 PR 의 내용을 넣지 않는다.
+      pull-requests: write
+    steps:
+      # 실행할 액션 코드 (이 워크플로를 실행한 ref).
+      - uses: actions/checkout@v7
+        with:
+          path: action
+          persist-credentials: false
+
+      # 점검 대상. 리뷰 잡과 같은 옵션으로 체크아웃한다.
+      - uses: actions/checkout@v7
+        with:
+          path: target
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: 샌드박스 준비
+        run: |
+          sudo sysctl -w kernel.unprivileged_userns_clone=1 || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      # Claude Code 의 샌드박스(exec: sandboxed)는 bubblewrap 과 socat 을 쓴다. 호스티드 Ubuntu 에는 socat 이 없다.
+      # 없으면 "명령 실행: claude" 가 sandbox_required_unavailable 로 건너뛰어진다 (실제 러너에서 확인).
+      # 여기서는 그 점검까지 보려고 설치한다. 내장 리뷰어(exec: none)에는 필요 없다.
+      - name: 샌드박스 도구 설치
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends socat
+
+      - uses: ./action/actions/doctor
+        with:
+          repo-path: target
+          live: ${{ inputs.live }}
+          pr-number: ${{ inputs.pr-number }}
+        # Codex(ChatGPT 로그인) 인증 파일은 넘기지 않는다. OpenAI 는 이 인증 방식을 공개 저장소에 쓰지 말라고 한다.
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

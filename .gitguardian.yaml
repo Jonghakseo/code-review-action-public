@@ -1,0 +1,6 @@
+# GitGuardian 설정: 테스트 코드에는 형식만 흉내 낸 가짜 토큰·자격 증명이 많아 검사에서 뺀다.
+version: 2
+secret:
+  ignored_paths:
+    - "**/*.test.ts"
+    - "**/*.test.mjs"

@@ -1,0 +1,50 @@
+name: 코드 리뷰 게시
+description: review 의 결과(result.json)를 검증하고 GitHub 리뷰 한 건으로 게시한다. 모델 자격 증명을 주지 않는다.
+inputs:
+  github-token:
+    description: 리뷰를 게시할 토큰. pull-requests 쓰기 권한이 필요하다. 스레드를 닫으려면 contents 쓰기 권한도 필요하다.
+    default: ${{ github.token }}
+  result-data:
+    description: >-
+      review 의 result-data 출력 (review 잡의 출력으로 받는다). 있으면 이것으로 게시하고 result-dir 는 보지 않는다.
+      skip-reason 이 비어 있으면 result-data 와 result-dir 중 하나는 있어야 한다.
+    default: ""
+  result-dir:
+    description: 아티팩트를 내려받은 디렉터리. result.json 이 들어 있다. result-data 가 비어 있을 때 쓴다.
+    default: ""
+  pr-number:
+    description: 게시할 PR 번호. 비우면 이벤트에서 얻는다. 둘 다 없으면 실패한다. 결과의 PR 과 다르면 게시하지 않는다.
+    default: ""
+  skip-reason:
+    description: >-
+      비어 있지 않으면 리뷰를 게시하지 않고, 리뷰를 건너뛰었다고 PR 에 한 줄 코멘트를 단다.
+      prepare 의 skip-reason 출력을 announce-skip 이 true 일 때만 넘긴다. result-dir 는 쓰지 않는다.
+    default: ""
+  config-dir:
+    description: 저장소 루트 기준 설정 디렉터리. 판정 정책을 base 브랜치에서 읽는다.
+    default: .github/code-review
+  dry-run:
+    description: true 면 GitHub 에 쓰지 않고 쓸 내용을 로그로 보여 준다. true 나 false.
+    default: "false"
+outputs:
+  status:
+    description: >-
+      published, already_published, skipped_closed, dry_run 중 하나.
+      skip-reason 을 주면 announced (알렸다), already_announced (같은 커밋에 이미 알렸다), dry_run 중 하나.
+  review-url:
+    description: 게시한 리뷰의 주소. 없으면 빈 값.
+  verdict:
+    description: 실제로 게시한 판정.
+  inline:
+    description: 줄에 단 코멘트 수.
+  file:
+    description: 파일 단위로 단 코멘트 수.
+  listed:
+    description: 본문 목록에 적은 지적 수.
+  resolved:
+    description: 닫은 스레드 수.
+  dismissed:
+    description: 철회한 이전 리뷰 수.
+runs:
+  using: node24
+  main: main.mjs

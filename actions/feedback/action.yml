@@ -1,0 +1,29 @@
+name: 코드 리뷰 피드백
+description: 게시한 지적별 결과를 모으거나(collect), 모은 데이터로 리뷰어별 지표 보고서를 만든다(report).
+inputs:
+  github-token:
+    description: PR 과 리뷰를 읽을 토큰.
+    default: ${{ github.token }}
+  command:
+    description: collect (결과 수집) 나 report (보고서 작성).
+    default: collect
+  data-dir:
+    description: 수집한 데이터를 두는 디렉터리.
+    required: true
+  since-days:
+    description: 며칠 전까지의 PR 을 볼지.
+    default: "30"
+  bot-logins:
+    description: 이 봇의 계정 로그인. 쉼표로 구분한다. 비우면 토큰의 계정만 본다.
+    default: ""
+  report-file:
+    description: 보고서를 쓸 파일. 비우면 <data-dir>/report.md.
+    default: ""
+outputs:
+  collected:
+    description: 이번에 수집해 저장한 PR 수 (collect 일 때).
+  report-file:
+    description: 쓴 보고서 파일의 경로.
+runs:
+  using: node24
+  main: main.mjs
