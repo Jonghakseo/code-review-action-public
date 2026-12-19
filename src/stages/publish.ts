@@ -46,6 +46,7 @@ import {
 } from '../github/types.ts';
 import type { Host } from '../host/types.ts';
 import { botReviewsOf, botThreadsOf } from './bot-history.ts';
+import { threadsWithChangedEvidence } from './evidence-changes.ts';
 
 /**
  * publish 단계. `result.json` 을 GitHub 리뷰 한 건으로 게시한다. 모델을 부르지 않는다.
@@ -132,7 +133,10 @@ export type PublishResult = {
  *      (로그인은 normalizeLogin 으로 비교한다.)
  *    - 이전 판정(result.previous)은 이 봇의 스레드를 가리키고 지적 ID 가 맞는 것만 쓴다 (스레드마다 첫 판정).
  *      심각도, 제목, 링크는 그 스레드의 것으로 바꾸고, settled 는 isSettled 로 다시 계산한다
- *      (마커의 심각도, 스레드의 isOutdated, 판정의 status). 결과 파일의 settled 와 severity 는 쓰지 않는다.
+ *      (마커의 심각도, 스레드의 isOutdated, 근거 위치가 바뀌었는지, 판정의 status). 결과 파일의 settled 와 severity 는 쓰지 않는다.
+ *      근거 위치가 바뀌었는지는 must 를 엄격하게 볼 때, 해결로 판정된 must 중 outdated 가 아닌 스레드만 구한다.
+ *      지적 코멘트의 근거 목록과 지적을 단 커밋에서 지금 PR head 까지의 비교로 구한다 (evidence-changes.ts).
+ *      prepare 가 구한 값(result.json 에는 없다)을 쓰지 않는다.
  *      본문 렌더에도 이렇게 거른 판정을 넘긴다.
  *    - viewer 가 result.botLogins 에 없으면 경고하고 본문에 알린다(bot_login_mismatch): prepare 가 이 계정의
  *      이전 리뷰를 보지 못했을 수 있고, 다음 리뷰가 이번 리뷰를 알아보지 못한다.
@@ -260,7 +264,29 @@ export async function runPublish(
     const thread = botThreads.get(threadId);
     return thread !== undefined && ownThreadIds.has(threadId) ? thread : null;
   };
-  const outcomes = verifyOutcomes(result.previous, botThreads, isStrictMust(config));
+  const strictMust = isStrictMust(config);
+  const evidenceCandidates = strictMust
+    ? result.previous.flatMap((outcome) => {
+        const thread = botThreads.get(outcome.threadId);
+        return thread !== undefined &&
+          thread.marker.id === outcome.findingId &&
+          thread.marker.severity === 'must' &&
+          outcome.status === 'resolved' &&
+          !thread.isOutdated
+          ? [thread]
+          : [];
+      })
+    : [];
+  for (const threadId of await threadsWithChangedEvidence(
+    reader,
+    options.repo,
+    evidenceCandidates,
+    pr.headSha,
+  )) {
+    const thread = botThreads.get(threadId);
+    if (thread !== undefined) botThreads.set(threadId, { ...thread, evidenceChanged: true });
+  }
+  const outcomes = verifyOutcomes(result.previous, botThreads, strictMust);
   const ignored = result.previous.length - outcomes.length;
   if (ignored > 0) {
     host.warning(`이 봇의 스레드를 가리키지 않는 이전 지적 판정 ${ignored}건을 무시합니다.`);
@@ -692,6 +718,7 @@ function verifyOutcomes(
           status: outcome.status,
           severity,
           isOutdated: thread.isOutdated,
+          evidenceChanged: thread.evidenceChanged,
           strictMust,
         }),
       },

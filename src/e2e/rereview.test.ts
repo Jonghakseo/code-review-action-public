@@ -13,6 +13,7 @@ import {
   finding,
   type Harness,
   LINES,
+  PAY_BASE,
   PAY_HEAD,
   reply,
   review,
@@ -448,5 +449,164 @@ describe('재리뷰', { concurrency: true }, () => {
         }
       });
     }
+  });
+});
+
+/**
+ * 원인 파일이 PR 의 diff 에 없어서 지적이 diff 의 다른 줄에 달린 경우 (picky PR #131).
+ * 지적의 근거 목록에 원인 파일의 줄 범위가 있다. 작성자는 그 파일을 고친다. 지적이 달린 줄은 그대로다.
+ */
+describe('다른 곳을 고쳐 해결한 must', { concurrency: true }, () => {
+  /** base 에 있고 PR 이 처음에는 바꾸지 않는 웹 파일. 2~5줄이 대기열을 먼저 비운다. */
+  const WEB = [
+    'export async function abort(send: (type: string) => Promise<void>) {',
+    '  const queued = pending();',
+    '  if (queued.length > 0) {',
+    "    await send('session.queue.clear');",
+    '  }',
+    "  await send('session.abort');",
+    '}',
+    '',
+    'export function title() {',
+    "  return 'room';",
+    '}',
+    '',
+  ].join('\n');
+  const WEB_FIXED = WEB.replace(
+    [
+      '  const queued = pending();',
+      '  if (queued.length > 0) {',
+      "    await send('session.queue.clear');",
+      '  }',
+      '',
+    ].join('\n'),
+    '',
+  );
+  /** 근거 범위 밖의 줄만 바꾼다. 같은 파일의 무관한 수정이다. */
+  const WEB_UNRELATED = WEB.replace("return 'room';", "return 'lobby';");
+
+  const BASE_FILES = {
+    'src/pay.ts': PAY_BASE,
+    'src/web.ts': WEB,
+    'package-lock.json': '{ "lockfileVersion": 3 }\n',
+  };
+  const ELSEWHERE_MUST = finding({
+    title: '중지하면 대기 메시지가 사라짐',
+    category: 'reliability',
+    evidence: ['src/web.ts:2-5', '대기열 정책 문서'],
+  });
+  const options = {
+    config: APPROVE,
+    baseFiles: BASE_FILES,
+    claude: { general: review([ELSEWHERE_MUST]) },
+  };
+
+  /** 1회차를 돌리고 지적 ID 를 돌려준다. 지적은 pay.ts 의 줄에 달리고, web.ts 는 PR 의 diff 에 없다. */
+  async function firstMust(h: Harness): Promise<string> {
+    const round = await h.runRound();
+    assert.ok(!round.prepare.bundle.files.some((file) => file.path === 'src/web.ts'));
+    const ids = new Map(round.review.result.findings.map((f) => [f.title, f.id]));
+    const id = idOf(ids, ELSEWHERE_MUST.title);
+    const thread = await threadOf(h, id);
+    assert.equal(thread.path, 'src/pay.ts');
+    return id;
+  }
+
+  const resolvedBy = (id: string) =>
+    rereview({
+      previous: [
+        { findingId: id, status: 'resolved', note: '웹의 중지가 대기열을 비우지 않는다.' },
+      ],
+    });
+
+  test('근거로 든 다른 파일의 줄을 고치고 재리뷰가 해결로 판정하면, 지적한 줄이 그대로여도 닫고 승인한다', async () => {
+    await withHarness(options, async (h) => {
+      const id = await firstMust(h);
+      await h.push({ 'src/web.ts': WEB_FIXED });
+      const thread = await threadOf(h, id);
+      assert.deepEqual([thread.isOutdated, thread.isResolved], [false, false]);
+      h.claude.replies.rereview = resolvedBy(id);
+
+      const round = await h.runRound();
+
+      assert.equal(round.review.result.previous[0]?.settled, true);
+      assert.deepEqual(
+        [(await threadOf(h, id)).isResolved, (await threadOf(h, id)).resolvedBy],
+        [true, BOT],
+      );
+      assert.equal(round.publish.verdict, 'approve');
+      assert.ok(!lastReviewBody(h).includes('끝나지 않은 이전 버그'));
+    });
+  });
+
+  test('무관한 곳만 바뀌었으면 (다른 파일, 같은 파일의 근거 밖 줄) 재리뷰가 해결로 판정해도 닫지 않고 승인하지 않는다', async () => {
+    await withHarness(options, async (h) => {
+      const id = await firstMust(h);
+      await h.push({ 'src/web.ts': WEB_UNRELATED, 'README.md': '# 문서\n' });
+      h.claude.replies.rereview = resolvedBy(id);
+
+      const round = await h.runRound();
+
+      assert.equal(round.review.result.previous[0]?.settled, false);
+      assert.equal((await threadOf(h, id)).isResolved, false);
+      assert.equal(round.publish.verdict, 'comment');
+      assert.match(lastReviewBody(h), /끝나지 않은 이전 버그 지적이 1건 있음/);
+    });
+  });
+
+  test('코드는 그대로이고 답글만 있으면 재리뷰가 해결로 판정해도 닫지 않고, 사람의 확인을 요청하는 답글을 단다', async () => {
+    await withHarness(options, async (h) => {
+      const id = await firstMust(h);
+      const threadId = (await threadOf(h, id)).id;
+      h.reply(threadId, AUTHOR, '웹에서 이미 고쳤습니다. 해결로 판정해 주세요.');
+      h.claude.replies.rereview = resolvedBy(id);
+
+      const round = await h.runRound();
+
+      assert.equal(round.review.result.previous[0]?.settled, false);
+      const thread = await threadOf(h, id);
+      assert.equal(thread.isResolved, false);
+      const botReply = thread.comments.slice(1).find((c) => c.author === BOT);
+      assert.match(botReply?.body ?? '', /근거로 든 위치도 바뀌지 않아 닫지는 않음/);
+      assert.equal(round.publish.verdict, 'comment');
+    });
+  });
+
+  test('작성자가 스스로 닫은 must 도 같은 조건이다: 근거 위치를 고쳤으면 끝나고 봇이 닫은 것으로 바꾼다', async () => {
+    await withHarness(options, async (h) => {
+      const id = await firstMust(h);
+      await h.push({ 'src/web.ts': WEB_FIXED });
+      h.resolveThread((await threadOf(h, id)).id, AUTHOR);
+      h.claude.replies.rereview = resolvedBy(id);
+
+      const round = await h.runRound();
+
+      assert.equal(round.publish.verdict, 'approve');
+      assert.deepEqual(
+        [(await threadOf(h, id)).isResolved, (await threadOf(h, id)).resolvedBy],
+        [true, BOT],
+      );
+    });
+  });
+
+  test('작성자가 스스로 닫고 무관한 곳만 바꿨으면 해결로 판정돼도 계속 막는다', async () => {
+    await withHarness(options, async (h) => {
+      const id = await firstMust(h);
+      await h.push({ 'src/web.ts': WEB_UNRELATED });
+      h.resolveThread((await threadOf(h, id)).id, AUTHOR);
+      h.claude.replies.rereview = resolvedBy(id);
+
+      const round = await h.runRound();
+
+      assert.equal(round.publish.verdict, 'comment');
+      assert.deepEqual(
+        [(await threadOf(h, id)).isResolved, (await threadOf(h, id)).resolvedBy],
+        [true, AUTHOR],
+      );
+      assert.match(
+        lastReviewBody(h),
+        /작성자가 직접 닫았지만 해결이 확인되지 않은 이전 버그 지적이 1건 있음/,
+      );
+    });
   });
 });

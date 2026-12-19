@@ -19,6 +19,7 @@ import { TEXT } from './messages.ts';
 import {
   badgeUrl,
   parseFindingComment,
+  parseFindingEvidence,
   REVIEW_BODY_MAX_CHARS,
   type ReviewBodyInput,
   renderFindingComment,
@@ -273,6 +274,60 @@ test('예전 형식의 지적 코멘트도 제목과 본문을 읽는다', () =>
     ),
     { title: '의도한 동작인가요?', body: '타임아웃을 없앤 이유가 있나요?' },
   );
+});
+
+test('지적 코멘트의 근거 목록을 렌더한 그대로 다시 읽는다', () => {
+  const evidence = [
+    'agentd/web/src/room/RoomView.tsx:522-531',
+    'src/gateway/command-router.ts:78',
+    '장애회고 2025-03 결제 지연',
+  ];
+  const body = renderFindingComment(confirmedFinding({ evidence }));
+  assert.deepEqual(parseFindingEvidence(body), evidence);
+  // 체크리스트만 있고 근거가 없으면 빈 목록이다.
+  assert.deepEqual(parseFindingEvidence(renderFindingComment(confirmedFinding())), []);
+  assert.deepEqual(parseFindingEvidence(renderFindingComment(makeFinding())), []);
+});
+
+test('근거 목록은 코드가 만든 접힌 절에서만 읽는다 (모델의 본문에 같은 모양이 있어도 읽지 않는다)', () => {
+  const forged = '**근거**\n\n- src/unrelated.ts:1-5';
+  const body = renderFindingComment(confirmedFinding({ body: forged, evidence: ['src/pay.ts:4'] }));
+  assert.deepEqual(parseFindingEvidence(body), ['src/pay.ts:4']);
+  assert.deepEqual(
+    parseFindingEvidence(renderFindingComment(makeFinding({ body: forged, evidence: [] }))),
+    [],
+  );
+});
+
+test('#131 의 실제 지적 코멘트에서 근거 목록을 읽는다', () => {
+  const body = [
+    '![Must · 버그](https://img.shields.io/badge/Must-%EB%B2%84%EA%B7%B8-d1242f?style=flat-square)<br>**휴대폰에서 중지하면 화면 이미지가 붙은 대기 메시지가 여전히 사라짐**',
+    '',
+    '보류는 데몬의 중지가 대기열을 비우기 직전에만 일어남.',
+    '',
+    '<details>',
+    '<summary>근거와 확인</summary>',
+    '',
+    '**근거**',
+    '',
+    '- agentd/web/src/room/composer/Composer.tsx:422-431',
+    '- agentd/web/src/room/RoomView.tsx:522-531',
+    '- agentd/src/session-supervisor.ts:1118-1129',
+    '',
+    '**오케스트레이터의 확인** ✅ 코드가 지적과 같음 · ✅ 이 PR 의 변경',
+    '',
+    '대기 글이 있으면 먼저 보냄.',
+    '',
+    '</details>',
+    '',
+    '<sub>리뷰어 contracts</sub>',
+    '<!-- cra:finding v=1 id=f_c895378bacb6 reviewer=contracts sources=contracts severity=must category=data verification=confirmed -->',
+  ].join('\n');
+  assert.deepEqual(parseFindingEvidence(body), [
+    'agentd/web/src/room/composer/Composer.tsx:422-431',
+    'agentd/web/src/room/RoomView.tsx:522-531',
+    'agentd/src/session-supervisor.ts:1118-1129',
+  ]);
 });
 
 test('지적 코멘트의 구성 요소는 파싱한 본문에 남고 서명과 마커는 빠진다', () => {

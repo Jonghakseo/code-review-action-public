@@ -125,6 +125,17 @@ export const ThreadCommentSchema = z.object({
 });
 export type ThreadComment = z.infer<typeof ThreadCommentSchema>;
 
+/**
+ * 지적의 근거 위치 하나. 지적 코멘트의 근거 목록에서 `경로:줄` 이나 `경로:시작-끝` 꼴인 항목을 읽은 것이다
+ * (core/evidence.ts 의 parseEvidenceLocation). 줄 번호는 그 지적을 단 리뷰의 head 커밋 기준이다.
+ */
+export const EvidenceLocationSchema = z.object({
+  path: z.string().min(1),
+  startLine: z.int().positive(),
+  endLine: z.int().positive(),
+});
+export type EvidenceLocation = z.infer<typeof EvidenceLocationSchema>;
+
 /** 이 봇이 이전에 단 지적 스레드 하나. */
 export const PreviousThreadSchema = z.object({
   /** GraphQL 노드 ID. */
@@ -152,6 +163,19 @@ export const PreviousThreadSchema = z.object({
   resolvedBy: z.string().nullable(),
   /** 코멘트가 달린 줄이 그 뒤에 바뀌었는지. */
   isOutdated: z.boolean(),
+  /**
+   * 이 지적을 단 리뷰가 본 head 커밋 (첫 코멘트가 속한 리뷰의 마커). 그 리뷰를 찾지 못하면 null.
+   * 근거 위치의 줄 번호가 이 커밋 기준이다. 이 값이 없는 예전 번들은 null 로 읽는다.
+   */
+  postedHead: ShaSchema.nullable().default(null),
+  /** 지적 코멘트의 근거 목록 중 위치로 읽은 것. 이 값이 없는 예전 번들은 빈 것으로 읽는다. */
+  evidence: z.array(EvidenceLocationSchema).default([]),
+  /**
+   * 지적을 단 뒤에 근거 위치의 줄이 바뀌었는지 (core/evidence.ts 의 touchesEvidence).
+   * prepare 와 publish 가 GitHub 의 비교 API 로 각각 계산한다 (stages/evidence-changes.ts).
+   * 필요할 때만 계산하고, 계산하지 않았거나 알 수 없으면 false 다. 이 값이 없는 예전 번들은 false 로 읽는다.
+   */
+  evidenceChanged: z.boolean().default(false),
   /** 봇의 첫 코멘트 뒤에 달린 답글. */
   replies: z.array(ThreadCommentSchema),
   url: z.string(),

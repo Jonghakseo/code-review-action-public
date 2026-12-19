@@ -298,7 +298,7 @@ export const TEXT = {
   threadReplyAcceptedNeedsHuman:
     '재리뷰: 설명이 타당하다고 봄. 버그 지적이라 닫지는 않음. 작성자가 아닌 사람이 확인한 뒤 닫아야 함.',
   threadReplyResolvedNeedsHuman:
-    '재리뷰: 해결된 것으로 봄. 버그 지적인데 지적한 줄이 바뀌지 않아 닫지는 않음. 작성자가 아닌 사람이 확인한 뒤 닫아야 함.',
+    '재리뷰: 해결된 것으로 봄. 버그 지적인데 지적한 줄도, 근거로 든 위치도 바뀌지 않아 닫지는 않음. 작성자가 아닌 사람이 확인한 뒤 닫아야 함.',
   previousMustOpen: (count: number) => `끝나지 않은 이전 버그 지적이 ${count}건 있음`,
   previousMustOpenTail:
     '. 작성자가 아닌 사람이 스레드를 닫거나, 코드를 고친 뒤 재리뷰에서 해결로 확인되면 끝남.',

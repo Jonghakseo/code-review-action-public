@@ -1178,6 +1178,61 @@ describe('runPublish 이전 판정 검증', () => {
     assert.equal(out.verdict, 'approve');
   });
 
+  describe('줄은 그대로이고 근거 위치를 고친 must', () => {
+    const elsewhere = makeFinding({
+      id: 'f_0000000000c4',
+      title: '웹의 중지가 대기열을 비움',
+      evidence: ['src/web.ts:3-4'],
+    });
+    const webPatch = (patch: string) => ({
+      status: 'ahead' as const,
+      aheadBy: 1,
+      behindBy: 0,
+      files: [{ ...withoutExcluded(makeChangedFile('src/web.ts')), patch }],
+      truncated: false,
+    });
+    // 지적을 단 리뷰(R_old)의 head 는 SHA_BASE, 지금 PR head 는 SHA_HEAD 다.
+    const compareKey = `${SHA_BASE}...${SHA_HEAD}`;
+    const fixed = webPatch(['@@ -2,4 +2,2 @@', ' a', '-b', '-c', ' d'].join('\n'));
+    const unrelated = webPatch(['@@ -9,3 +9,3 @@', ' x', '-y', '+z', ' w'].join('\n'));
+    const run = (compare: FakeGitHubSeed['compare']) => {
+      const github = createFakeGitHub(
+        seed(APPROVE_CONFIG, {
+          reviews: [botReview('R_old')],
+          threads: [remoteThread('T1', elsewhere)],
+          ...(compare === undefined ? {} : { compare }),
+        }),
+      );
+      return publish(
+        github,
+        result({
+          mode: 'rereview',
+          proposedVerdict: 'approve',
+          // 결과 파일은 끝났다고 주장한다. 게시 단계는 믿지 않고 GitHub 에서 다시 확인한다.
+          previous: [outcome('T1', elsewhere.id, { severity: 'must', settled: true })],
+        }),
+      );
+    };
+
+    test('지적을 단 뒤에 근거 범위의 줄이 바뀌었으면 resolved 판정으로 닫고 승인한다', async () => {
+      const { outcome: out } = await run({ [compareKey]: fixed });
+      assert.equal(out.resolved, 1);
+      assert.equal(out.verdict, 'approve');
+    });
+
+    test('근거 범위 밖의 줄만 바뀌었거나, 비교할 수 없거나, 이력이 갈라졌으면 닫지 않는다', async () => {
+      for (const compare of [
+        { [compareKey]: unrelated },
+        undefined,
+        { [compareKey]: { ...fixed, status: 'diverged' as const } },
+      ]) {
+        const { outcome: out } = await run(compare);
+        assert.equal(out.resolved, 0);
+        assert.equal(out.verdict, 'comment');
+      }
+    });
+  });
+
   test('identity.botLogins 의 예전 계정이 남긴 열린 must 스레드도 막는 지적으로 세지만 닫지는 않는다', async () => {
     const github = createFakeGitHub(
       seed('verdict:\n  approve: true\nidentity:\n  botLogins: [old-bot]\n', {
