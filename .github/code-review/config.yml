@@ -5,3 +5,8 @@ version: 1
 # 여기 적어야 App 이 단 이전 리뷰를 이 봇의 것으로 알아보고 재리뷰한다.
 identity:
   botLogins: [jonghakseo-code-review]
+
+# 오케스트레이터가 승인으로 판정하면 APPROVE 로 게시한다. 버그 지적이 남았거나 리뷰가 온전하지 않으면 나가지 않는다.
+# 켜면 must 지적은 엄격하게 끝난다 (rereview.mustSettlement 의 auto).
+verdict:
+  approve: true
