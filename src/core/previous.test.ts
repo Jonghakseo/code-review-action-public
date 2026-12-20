@@ -94,11 +94,17 @@ describe('isSettled 표 (must 를 엄격하게 볼 때)', () => {
   for (const status of statuses) {
     for (const severity of severities) {
       for (const isOutdated of [true, false]) {
-        const expected =
-          status !== 'unresolved' && (severity !== 'must' || (status === 'resolved' && isOutdated));
-        test(`${severity} 지적이 ${status} 이고 outdated=${isOutdated} 면 settled=${expected} 다`, () => {
-          assert.equal(isSettled({ status, severity, isOutdated, strictMust: true }), expected);
-        });
+        for (const evidenceChanged of [true, false]) {
+          const expected =
+            status !== 'unresolved' &&
+            (severity !== 'must' || (status === 'resolved' && (isOutdated || evidenceChanged)));
+          test(`${severity} 지적이 ${status} 이고 outdated=${isOutdated}, 근거 변경=${evidenceChanged} 면 settled=${expected} 다`, () => {
+            assert.equal(
+              isSettled({ status, severity, isOutdated, evidenceChanged, strictMust: true }),
+              expected,
+            );
+          });
+        }
       }
     }
   }
@@ -106,7 +112,7 @@ describe('isSettled 표 (must 를 엄격하게 볼 때)', () => {
   test('must 가 아닌 심각도는 모두 같게 다룬다', () => {
     for (const severity of ['should', 'nit'] as const) {
       for (const strictMust of [true, false]) {
-        const input = { severity, strictMust };
+        const input = { severity, strictMust, evidenceChanged: false };
         assert.equal(isSettled({ ...input, status: 'accepted', isOutdated: false }), true);
         assert.equal(isSettled({ ...input, status: 'unresolved', isOutdated: true }), false);
       }
@@ -115,7 +121,7 @@ describe('isSettled 표 (must 를 엄격하게 볼 때)', () => {
 });
 
 describe('isSettled (must 를 에이전트의 판정에 맡길 때)', () => {
-  const must = { severity: 'must', strictMust: false } as const;
+  const must = { severity: 'must', strictMust: false, evidenceChanged: false } as const;
 
   test('설명을 받아들였으면 코드가 그대로여도 끝난다', () => {
     assert.equal(isSettled({ ...must, status: 'accepted', isOutdated: false }), true);
@@ -177,8 +183,16 @@ describe('settlePrevious settled', () => {
     assert.equal(settle(thread('a', 'must', { isOutdated: true }), 'resolved'), true);
   });
 
-  test('must + resolved: 스레드가 outdated 가 아니면 끝나지 않는다', () => {
+  test('must + resolved: 스레드가 outdated 가 아니고 근거 위치도 바뀌지 않았으면 끝나지 않는다', () => {
     assert.equal(settle(thread('a', 'must', { isOutdated: false }), 'resolved'), false);
+  });
+
+  test('must + resolved: 지적한 줄은 그대로지만 근거 위치가 바뀌었으면 끝난다 (다른 곳을 고쳐 해결)', () => {
+    const t = thread('a', 'must', { isOutdated: false, evidenceChanged: true });
+    assert.equal(settle(t, 'resolved'), true);
+    // 설명을 받아들인 것이나 남았다는 판정은 근거 위치가 바뀌었어도 끝나지 않는다.
+    assert.equal(settle(t, 'accepted'), false);
+    assert.equal(settle(t, 'unresolved'), false);
   });
 });
 

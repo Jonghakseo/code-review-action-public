@@ -1,10 +1,11 @@
+import { parseEvidenceLocation } from '../core/evidence.ts';
 import {
   parseFindingMarker,
   parseListedMarker,
   parseReviewMarker,
   removeMarkers,
 } from '../core/marker.ts';
-import { parseFindingComment } from '../core/render.ts';
+import { parseFindingComment, parseFindingEvidence } from '../core/render.ts';
 import type { PreviousReview, PreviousThread } from '../core/schema/bundle.ts';
 import { normalizeLogin } from '../core/schema/common.ts';
 import type { RemoteReview, RemoteThread } from '../github/types.ts';
@@ -40,7 +41,9 @@ export function botReviewsOf(
 
 /**
  * 첫 코멘트의 작성자가 봇 계정이고 그 본문에 지적 마커가 있는 스레드.
- * round 는 첫 코멘트가 속한 리뷰(reviews 중 하나)의 마커에서 얻는다.
+ * round 와 postedHead 는 첫 코멘트가 속한 리뷰(reviews 중 하나)의 마커에서 얻는다.
+ * evidence 는 첫 코멘트의 근거 목록 중 위치로 읽히는 것이다. evidenceChanged 는 false 로 두고,
+ * 필요한 단계가 evidence-changes.ts 로 채운다.
  */
 export function botThreadsOf(
   threads: readonly RemoteThread[],
@@ -48,7 +51,7 @@ export function botThreadsOf(
   reviews: readonly PreviousReview[],
 ): PreviousThread[] {
   const isBot = (login: string) => botLogins.has(normalizeLogin(login));
-  const roundOf = new Map(reviews.map((review) => [review.reviewId, review.marker.round]));
+  const markerOf = new Map(reviews.map((review) => [review.reviewId, review.marker]));
   const result: PreviousThread[] = [];
   for (const thread of threads) {
     const [first, ...replies] = thread.comments;
@@ -57,6 +60,7 @@ export function botThreadsOf(
     if (marker === null) continue;
     const text = parseFindingComment(first.body) ?? fallbackText(first.body);
     const isFile = thread.subject === 'file';
+    const posted = first.reviewId === null ? undefined : markerOf.get(first.reviewId);
     result.push({
       threadId: thread.id,
       marker,
@@ -67,10 +71,15 @@ export function botThreadsOf(
       side: thread.side,
       line: isFile ? null : thread.line,
       startLine: isFile ? null : thread.startLine,
-      round: first.reviewId === null ? null : (roundOf.get(first.reviewId) ?? null),
+      round: posted?.round ?? null,
       isResolved: thread.isResolved,
       resolvedBy: thread.resolvedBy,
       isOutdated: thread.isOutdated,
+      postedHead: posted?.head ?? null,
+      evidence: parseFindingEvidence(first.body).flatMap(
+        (item) => parseEvidenceLocation(item) ?? [],
+      ),
+      evidenceChanged: false,
       replies: replies.map((reply) => ({
         author: reply.author,
         isBot: isBot(reply.author),

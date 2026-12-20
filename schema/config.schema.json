@@ -415,7 +415,7 @@
         },
         "mustSettlement": {
           "default": "auto",
-          "description": "must(버그) 지적을 무엇으로 끝낼지. agent = 재리뷰 에이전트의 판정으로 끝낸다. 해결됐다고 보거나 답글의 설명을 받아들이면 스레드를 닫는다. strict = 에이전트가 해결됐다고 판정하고 그 줄이 바뀌었을 때만 끝낸다. 설명만으로는 끝나지 않고, 작성자가 아닌 사람이 스레드를 닫아야 한다. auto = 판정이 머지를 막거나 여는 데 쓰이면(verdict.approve 나 verdict.requestChanges 가 켜져 있으면) strict, 아니면 agent.",
+          "description": "must(버그) 지적을 무엇으로 끝낼지. agent = 재리뷰 에이전트의 판정으로 끝낸다. 해결됐다고 보거나 답글의 설명을 받아들이면 스레드를 닫는다. strict = 에이전트가 해결됐다고 판정하고, 그 줄이나 지적의 근거로 든 위치(`경로:줄` 범위)가 바뀌었을 때만 끝낸다. 설명만으로는 끝나지 않고, 작성자가 아닌 사람이 스레드를 닫아야 한다. auto = 판정이 머지를 막거나 여는 데 쓰이면(verdict.approve 나 verdict.requestChanges 가 켜져 있으면) strict, 아니면 agent.",
           "type": "string",
           "enum": [
             "auto",

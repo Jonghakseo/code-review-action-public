@@ -217,11 +217,38 @@ export function parseFindingComment(body: string): { title: string; body: string
 }
 
 /**
+ * 게시한 지적 코멘트에서 근거 목록의 항목을 렌더한 그대로 읽는다 (renderFindingDetails 의 "근거"). 없으면 빈 배열.
+ *
+ * `<summary>근거와 확인</summary>` 바로 뒤의 `**근거**` 목록만 읽는다. 이 줄은 코드만 만든다.
+ * 모델이 쓴 글은 원시 HTML 이 무력화되므로, 본문에 같은 모양의 목록이 있어도 근거로 읽히지 않는다.
+ * 항목은 sanitizeModelLine 을 거친 글이다. 평범한 `경로:줄` 은 그대로 남는다.
+ * 예전 형식(접힌 절이 없던 때)의 코멘트에서는 읽지 않는다.
+ */
+export function parseFindingEvidence(body: string): string[] {
+  const lines = removeMarkers(body).split('\n');
+  const summary = `<summary>${TEXT.evidenceAndChecks}</summary>`;
+  const start = lines.findLastIndex((text) => text.trim() === summary);
+  if (start === -1) return [];
+  let index = start + 1;
+  while (index < lines.length && (lines[index] ?? '').trim() === '') index += 1;
+  if ((lines[index] ?? '').trim() !== `**${TEXT.evidence}**`) return [];
+  index += 1;
+  while (index < lines.length && (lines[index] ?? '').trim() === '') index += 1;
+  const items: string[] = [];
+  for (; index < lines.length; index += 1) {
+    const text = lines[index] ?? '';
+    if (!text.startsWith('- ')) break;
+    items.push(text.slice(2).trim());
+  }
+  return items;
+}
+
+/**
  * 재리뷰가 이전 지적의 스레드에 다는 답글의 종류. 꼬리말이 다르다.
  * - unresolved            : 아직 남았다.
  * - accepted              : 답글의 설명을 받아들였다. 게시 단계가 이어서 스레드를 닫는다.
  * - accepted_needs_human  : 설명은 받아들였지만 must 를 엄격하게 보는 설정이라 닫지 않는다.
- * - resolved_needs_human  : 해결됐다고 봤지만 must 를 엄격하게 보는 설정이고 그 줄이 바뀌지 않아 닫지 않는다.
+ * - resolved_needs_human  : 해결됐다고 봤지만 must 를 엄격하게 보는 설정이고, 그 줄도 근거 위치도 바뀌지 않아 닫지 않는다.
  */
 export type ThreadReplyKind =
   | 'unresolved'

@@ -458,6 +458,44 @@ describe('runPrepare 이전 리뷰', () => {
     );
   });
 
+  test('스레드마다 지적을 단 커밋과 근거 위치를 읽고, 엄격하게 볼 때 근거 위치가 바뀌었는지 적는다', async () => {
+    const posted = 'e'.repeat(40);
+    const evidenceBody = renderFindingComment(
+      makeFinding({
+        id: 'f_0000000000aa',
+        evidence: ['src/web.ts:3', 'src/web.ts:1-100', '장애회고 문서'],
+      }),
+    );
+    const changedWeb = compareResult({
+      files: [
+        {
+          ...remoteFile('src/web.ts'),
+          patch: ['@@ -2,3 +2,2 @@', ' a', '-b', ' c'].join('\n'),
+        },
+      ],
+    });
+    const read = async (baseConfig: string) => {
+      const fx = await fixture({ baseConfig });
+      const github = githubFor(fx, {
+        reviews: [review('R1', { head: posted })],
+        threads: [thread('T1', evidenceBody)],
+        compare: { [`${posted}...${fx.headSha}`]: changedWeb },
+      });
+      const { bundle } = await prepared(fx, github.reader);
+      return bundle.previous.threads[0];
+    };
+
+    const strict = await read('version: 1\nverdict:\n  approve: true\n');
+    assert.equal(strict?.postedHead, posted);
+    // 30줄보다 넓은 범위와 위치가 아닌 근거는 읽지 않는다.
+    assert.deepEqual(strict?.evidence, [{ path: 'src/web.ts', startLine: 3, endLine: 3 }]);
+    assert.equal(strict?.evidenceChanged, true);
+
+    // 판정이 코멘트뿐이면 must 를 에이전트에 맡기므로 구하지 않는다.
+    const advisory = await read('version: 1\n');
+    assert.equal(advisory?.evidenceChanged, false);
+  });
+
   test('identity.botLogins 의 계정도 이 봇으로 본다', async () => {
     const fx = await fixture({ baseConfig: 'identity:\n  botLogins: [review-app]\n' });
     const github = githubFor(fx, {

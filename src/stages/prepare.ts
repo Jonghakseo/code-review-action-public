@@ -9,6 +9,7 @@ import {
   decideMode,
   type SkipReason,
 } from '../core/plan.ts';
+import { isPending, isStrictMust } from '../core/previous.ts';
 import {
   BUNDLE_SCHEMA_VERSION,
   type ChangedFile,
@@ -28,6 +29,7 @@ import type { GitHubReader, RemotePullRequest } from '../github/types.ts';
 import type { Host } from '../host/types.ts';
 import { promptPriority } from '../pipeline/prompt.ts';
 import { botReviewsOf, botThreadsOf } from './bot-history.ts';
+import { threadsWithChangedEvidence } from './evidence-changes.ts';
 
 /**
  * prepare 단계. 모델을 부르지 않는다.
@@ -90,6 +92,9 @@ export type PrepareResult =
  *    재리뷰면 지난 리뷰(가장 최근 리뷰 마커의 head) 이후의 변경을 비교 API 로 구한다:
  *    status 가 ahead 면 ok (files 는 classifyFiles 를 거친다), diverged 나 behind 면 diverged, null 이면 unavailable.
  *    head 가 지난 리뷰와 같으면 (identical) ok 이고 files 는 비어 있다.
+ *    재리뷰이고 must 를 엄격하게 보면(isStrictMust), 끝나지 않은 must 스레드 중 outdated 가 아닌 것의 근거 위치가
+ *    지적을 단 뒤에 바뀌었는지 구해 스레드의 evidenceChanged 에 적는다 (evidence-changes.ts).
+ *    review 단계의 판정(settled)과 마무리가 보는 "끝나지 않은 이전 must" 가 게시 단계와 같은 사실을 쓰게 한다.
  * 7. base 가 얼마나 앞서 있는지 구한다 (staleness). 실패해도 리뷰를 막지 않는다.
  * 8. `context.json` 을 쓴다.
  */
@@ -184,7 +189,7 @@ export async function runPrepare(
   ];
   const botSet = new Set(botLogins);
   const reviews = botReviewsOf(remoteReviews, botSet);
-  const threads = botThreadsOf(remoteThreads, botSet, reviews);
+  const found = botThreadsOf(remoteThreads, botSet, reviews);
 
   // 6
   const rereviewEnabled = loaded.agents.some((agent) => agent.role === 'rereview' && agent.enabled);
@@ -195,12 +200,32 @@ export async function runPrepare(
   // 증분에는 이 PR 의 파일과 이전 스레드가 달린 파일만 남긴다 (incrementalDiff 의 주석).
   const ownPaths = new Set([
     ...files.map((file) => file.path),
-    ...threads.map((thread) => thread.path),
+    ...found.map((thread) => thread.path),
   ]);
   const incremental =
     mode === 'rereview' && last !== undefined
       ? await incrementalDiff(host, github, options.repo, last, pr.headSha, config, ownPaths)
       : null;
+  const evidenceChanged =
+    mode === 'rereview' && isStrictMust(config)
+      ? await threadsWithChangedEvidence(
+          github,
+          options.repo,
+          found.filter(
+            (thread) =>
+              thread.marker.severity === 'must' &&
+              isPending(thread, pr.author) &&
+              !thread.isOutdated,
+          ),
+          pr.headSha,
+        )
+      : new Set<string>();
+  const threads = found.map((thread) =>
+    evidenceChanged.has(thread.threadId) ? { ...thread, evidenceChanged: true } : thread,
+  );
+  if (evidenceChanged.size > 0) {
+    host.info(`근거로 든 위치가 지적 뒤에 바뀐 must 스레드: ${evidenceChanged.size}건.`);
+  }
   host.info(
     `방식 ${mode}, 깊이 ${depth}, ${round}회차. 이 봇의 이전 리뷰 ${reviews.length}건, 스레드 ${threads.length}건 (열린 것 ${threads.filter((t) => !t.isResolved).length}건).`,
   );

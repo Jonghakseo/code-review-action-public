@@ -10,7 +10,8 @@ import { normalizeLogin, type PreviousStatus, type Severity } from './schema/com
  * (isStrictMust). 판정이 코멘트뿐이면 막을 것이 없으므로 에이전트의 판정에 맡긴다: 답글의 설명을 받아들이면 닫는다.
  *
  * must 를 엄격하게 볼 때, must 지적은 둘 중 하나일 때만 끝난 것으로 본다.
- * - 에이전트가 해결됐다고 판정했고, GitHub 가 그 줄이 바뀌었다고 알려 준다 (isSettled).
+ * - 에이전트가 해결됐다고 판정했고, 코드가 바뀌었다는 사실이 있다 (isSettled). GitHub 가 그 줄이 바뀌었다고 알려 주거나,
+ *   지적의 근거로 든 위치의 줄이 지적을 단 뒤에 바뀌었다 (core/evidence.ts).
  *   이렇게 끝난 스레드는 게시 단계가 이 봇이 닫은 상태로 만든다 (작성자가 닫아 둔 것은 다시 열었다가 닫는다).
  *   `rereview.resolveThreads` 가 켜져 있고 게시 계정이 PR 작성자가 아닐 때만 그렇게 한다.
  * - 작성자가 아닌 계정이 스레드를 닫았다.
@@ -43,8 +44,12 @@ export function isStrictMust(config: {
  * - must 가 아닌 지적, 그리고 must 를 엄격하게 보지 않을 때의 must 지적: resolved, accepted → true.
  * - must 를 엄격하게 볼 때(strictMust)의 must 지적:
  *   - accepted → false. 코드는 그대로이고 근거는 작성자의 설명뿐이다. 작성자가 아닌 사람이 스레드를 닫아야 한다.
- *   - resolved → 스레드가 outdated 일 때만 true (GitHub 가 그 줄이 바뀌었다고 알려 준다).
- *     다른 곳을 고쳐서 해결한 경우는 확인할 수 없다. 작성자가 아닌 사람이 닫는다.
+ *   - resolved → 코드가 바뀌었다는 사실이 있을 때만 true. 둘 중 하나다.
+ *     - 스레드가 outdated 다 (GitHub 가 그 줄이 바뀌었다고 알려 준다).
+ *     - 근거 위치가 바뀌었다 (evidenceChanged). 지적의 근거 목록에 든 위치의 줄이 지적을 단 뒤에 바뀌었다.
+ *       원인 파일이 PR 의 diff 에 없어 지적이 다른 줄에 달린 경우, 고치는 곳은 그 근거 위치다.
+ *       그 파일의 아무 줄이 아니라 근거 범위 안의 줄이어야 한다 (core/evidence.ts 의 touchesEvidence).
+ *     둘 다 아니면(답글만 있거나, 무관한 곳만 바뀜) 작성자가 아닌 사람이 닫는다.
  *
  * status 를 뺀 입력은 GitHub 와 base ref 의 설정에서 다시 읽을 수 있는 값이라, 게시 단계가 `result.json` 의
  * settled 를 믿지 않고 이 함수로 다시 계산한다.
@@ -53,11 +58,12 @@ export function isSettled(input: {
   status: PreviousStatus;
   severity: Severity;
   isOutdated: boolean;
+  evidenceChanged: boolean;
   strictMust: boolean;
 }): boolean {
   if (input.status === 'unresolved') return false;
   if (input.severity !== 'must' || !input.strictMust) return true;
-  return input.status === 'resolved' && input.isOutdated;
+  return input.status === 'resolved' && (input.isOutdated || input.evidenceChanged);
 }
 
 /**
@@ -67,7 +73,7 @@ export function isSettled(input: {
  * - 스레드마다 judgements 에서 findingId 가 그 스레드의 지적 ID 와 같은 첫 항목을 쓴다.
  * - 짝이 없는 스레드는 status 가 unresolved 이고 note 가 빈 문자열이다 (모델이 빠뜨렸다).
  * - threads 에 없는 ID 의 판정은 버린다. 같은 ID 가 또 나오면 버린다.
- * - settled 는 isSettled 로 정한다 (심각도는 스레드 마커의 것).
+ * - settled 는 isSettled 로 정한다 (심각도는 스레드 마커의 것, 근거 위치가 바뀌었는지는 스레드의 evidenceChanged).
  * - fileChanged 는 스레드의 파일이 changedPaths 에 있는지다. changedPaths 가 null 이면(모름) true 다.
  */
 export function settlePrevious(input: {
@@ -93,6 +99,7 @@ export function settlePrevious(input: {
         status,
         severity: thread.marker.severity,
         isOutdated: thread.isOutdated,
+        evidenceChanged: thread.evidenceChanged,
         strictMust: input.strictMust,
       }),
       fileChanged: input.changedPaths === null || input.changedPaths.has(thread.path),
